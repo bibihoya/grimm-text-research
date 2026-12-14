@@ -1,12 +1,10 @@
-"""Assemble the fifteen matched tales offline from the recorded source archive.
+"""Assemble the fifteen matched tales from preserved local sources.
 
-No source is relabelled merely because the translation is attributed to the
-same person. The archive retains the library text, Aria-Art HTML and user input.
-Run with --package-inputs once to package the downloaded inputs in .cache;
-ordinary runs need only source_audit/added_sources.zip and existing Facetia files.
+The original source archive and the fifteen selected Petnikov texts are enough
+for this offline step. Historical collection code and the unused reserve are
+preserved inside source_audit/added_sources.zip under research_reserve/.
 """
 
-import argparse
 import csv
 import difflib
 import hashlib
@@ -89,31 +87,6 @@ def project_whitespace(old, book):
     return result, matcher.ratio()
 
 
-def package_inputs():
-    cache = ROOT / ".cache"
-    entries = {
-        "karelia/index.html": cache / "karelia_index.html",
-        "karelia/workspace.js": cache / "karelia_asset_workspace.js",
-        "karelia/searchtext.js": cache / "karelia_searchtext.js",
-        "aria/tri_pryahi.html": cache / "aria_tripryahi.html",
-        "user/gospozha_metelitsa.docx": Path(r"C:\Users\1\Downloads\Госпожа метелица.docx"),
-        "user/volk_i_semero_kozlyat.txt": Path(r"C:\Users\1\.codex\attachments\0c6943ca-be8e-4648-80f9-eccf566663cc\Pasted text.txt"),
-        # Keep the original transcriptions for an auditable change of source.
-        "previous/khm034_vvedensky.txt": BASE / "texts_draft/khm034_vvedensky.txt",
-        "previous/khm119_vvedensky.txt": BASE / "texts_draft/khm119_vvedensky.txt",
-    }
-    if ARCHIVE.exists():
-        raise FileExistsError("Source archive already exists; ordinary runs do not repackage it")
-    sources = {name: path.read_bytes() for name, path in entries.items()}
-    metadata = {
-        "sources": {"karelia": BOOK, "aria": ARIA, "user_wolf_url": WOLF, "user_six_url": SIX},
-        "sha256": {name: sha(data) for name, data in sources.items()},
-        "note": "Public source snapshots and user-supplied transcriptions; no access to the Literator body was available (HTTP 429).",
-    }
-    with zipfile.ZipFile(ARCHIVE, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, data in sources.items():
-            archive.writestr(name, data)
-        archive.writestr("sources.json", json.dumps(metadata, ensure_ascii=False, indent=2))
 
 
 def book_texts(archive):
@@ -189,7 +162,7 @@ def assemble():
     fields = old_fields + [name for name in ["source_snapshot", "source_sha256", "source_pages", "layout_status", "verification_sources"] if name not in old_fields]
     rows = {(r["khm"], r["version"]): {f: r.get(f, "") for f in fields} for r in old_rows}
     staged = {}
-    petnikov, pet_fields = read_csv(BASE / "petnikov/index.csv")
+    petnikov, pet_fields = read_csv(BASE / "petnikov/matched_sample.csv")
     petnikov = {r["khm"]: r for r in petnikov}
     polevoy = polevoy_texts()
     with zipfile.ZipFile(ARCHIVE) as archive:
@@ -299,9 +272,4 @@ def assemble():
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--package-inputs", action="store_true", help="Package downloaded source inputs once")
-    args = parser.parse_args()
-    if args.package_inputs:
-        package_inputs()
     assemble()
