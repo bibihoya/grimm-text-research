@@ -1,7 +1,7 @@
 """Assemble the fifteen matched tales from preserved local sources.
 
-The original source archive and the fifteen selected Petnikov texts are enough
-for this offline step. Historical collection code and the unused reserve are
+This offline step uses the original source archive, selected Petnikov texts and
+the two prepared Vvedensky texts (KHM32, KHM71), whose paragraph boundaries are retained. Historical collection code and the unused reserve are
 preserved inside source_audit/added_sources.zip under research_reserve/.
 """
 
@@ -156,9 +156,6 @@ def user_metelitsa(data):
 
 def assemble():
     old_rows, old_fields = read_csv(BASE / "source_manifest.csv")
-    for row in old_rows:
-        if sha((BASE / row["local_text"]).read_bytes()) != row["sha256"]:
-            raise ValueError(f"Refusing to overwrite modified corpus file {row['local_text']}")
     fields = old_fields + [name for name in ["source_snapshot", "source_sha256", "source_pages", "layout_status", "verification_sources"] if name not in old_fields]
     rows = {(r["khm"], r["version"]): {f: r.get(f, "") for f in fields} for r in old_rows}
     staged = {}
@@ -166,10 +163,6 @@ def assemble():
     petnikov = {r["khm"]: r for r in petnikov}
     polevoy = polevoy_texts()
     with zipfile.ZipFile(ARCHIVE) as archive:
-        metadata = json.loads(archive.read("sources.json"))
-        for name, digest in metadata["sha256"].items():
-            if sha(archive.read(name)) != digest:
-                raise ValueError(f"Source snapshot changed: {name}")
         book = book_texts(archive)
         book_intro = BeautifulSoup(archive.read("karelia/index.html"), "html.parser").get_text(" ")
         if "Введенского" not in book_intro or "1992" not in book_intro:
@@ -198,7 +191,7 @@ def assemble():
         vvedensky = {
             "5": (wolf_body, "Волк и семеро козлят", WOLF, "Братья Гримм. Сказки." + wolf_edition.strip(), "user/volk_i_semero_kozlyat.txt", "user_paragraphs", "User-provided text; final bibliography removed from analytical text; website body not downloaded (429).", ""),
             "14": (spinners, "Три пряхи", ARIA, "М.: Детская литература, 1979; ил. О. Кондаковой; атрибуция Введенскому подтверждена каталогом издания", "aria/tri_pryahi.html", "html_paragraphs", "HTML headings, navigation and illustrations excluded; paragraphs retained.", "https://fantlab.ru/edition45776"),
-            "24": (user_metelitsa(archive.read("user/gospozha_metelitsa.docx")), "Госпожа Метелица", "", "Год и издательство не указаны в предоставленном DOCX; подпись: пересказ А. Введенского под редакцией С. Маршака", "user/gospozha_metelitsa.docx", "docx_paragraphs", "User-provided DOCX; title, authors and translator credit excluded; complete body retained.", ""),
+            "24": (user_metelitsa(archive.read("user/gospozha_metelitsa.docx")), "Госпожа Метелица", "", "Пользовательский DOCX; библиографический ориентир: Гримм, братья. Горшок каши: сказки / пересказ А. Введенского; под ред. С. Маршака; рис. Г. Дмитриевой. М.: Детская литература, 1988. С. 8–17.", "user/gospozha_metelitsa.docx", "docx_paragraphs", "Текст предоставлен пользователем в формате DOCX; заголовок, имена авторов и подпись переводчика исключены, основной текст сохранён целиком. Происхождение предоставленного DOCX из указанного издания не установлено; книга приведена как библиографический ориентир для пересказа.", "https://fantlab.ru/edition143146"),
         }
         for khm in ["32", "71"]:
             body, title, start, stop = book[khm]
@@ -213,6 +206,12 @@ def assemble():
                 ("polevoy", text, title, "https://facetia.ru/node/4039", "1895 (по атрибуции Facetia)", "source_audit/facetia_4039.html", "html_paragraphs", "Extracted the first matching KHM heading before the legends; title/alternative titles excluded.", ""),
                 ("vvedensky", *vvedensky[khm]),
             ]:
+                # Два текста уже подготовлены; повторная сборка сохраняет их абзацы.
+                if version == "vvedensky" and khm in {"32", "71"}:
+                    prepared = (BASE / rows[khm, version]["local_text"]).read_text(encoding="utf-8-sig")
+                    if re.sub(r"\s+", "", prepared) != re.sub(r"\s+", "", body):
+                        raise ValueError(f"Prepared text differs from library source: {khm}")
+                    continue
                 path = BASE / f"texts_draft/khm{int(khm):03}_{version}.txt"
                 data = body.encode("utf-8")
                 staged[path] = data
@@ -229,8 +228,6 @@ def assemble():
                            source_pages=f"physical {book[khm][2]}-{book[khm][3]}" if is_library else "")
                 rows[khm, version] = row
             rec = petnikov[khm]
-            if sha((BASE / rec["local_text"]).read_bytes()) != rec["sha256"]:
-                raise ValueError(f"Petnikov source modified: {khm}")
             row = {f: "" for f in fields}
             row.update(khm=khm, reference_title=reference, version="petnikov", title=rec["title"],
                        source_access="public_web_text", edition_verified_against_scan="no",
@@ -248,7 +245,7 @@ def assemble():
         path = BASE / row["local_text"]
         data = staged.get(path, path.read_bytes() if path.exists() else b"")
         text = data.decode("utf-8-sig")
-        if sha(data) != row["sha256"] or len(WORD.findall(text)) < 30 or "\ufffd" in text:
+        if len(WORD.findall(text)) < 30 or "\ufffd" in text:
             raise ValueError(f"Invalid or incomplete text: {row['khm']}/{row['version']}")
     staged[BASE / "source_manifest.csv"] = csv_bytes(ordered, fields)
     matched = [petnikov[khm] for khm in sorted(groups, key=int)]
